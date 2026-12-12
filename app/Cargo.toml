@@ -1,0 +1,23 @@
+[package]
+name = "rc-app"
+version = "0.1.0"
+edition = "2021"
+description = "RemoteControl arayüzü"
+
+[[bin]]
+name = "RemoteControl"
+path = "src/main.rs"
+
+[dependencies]
+rc-core = { path = "../core" }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+rfd = "0.18"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = "0.7"
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+if-addrs = "0.13"
+hex = "0.4"
+
+[build-dependencies]
+embed-resource = "3"

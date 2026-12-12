@@ -1,0 +1,57 @@
+name: Derleme
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Çekirdek testleri (protokol, güvenlik, aktarım, uçtan uca)
+        run: cargo test -p rc-core
+
+  windows:
+    runs-on: windows-latest
+    env:
+      CODESIGN_PFX: ${{ secrets.CODESIGN_PFX }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Çekirdek testleri (Windows)
+        run: cargo test -p rc-core
+      - name: Derle (release, statik CRT)
+        run: cargo build --release -p rc-app
+      - name: Dosyaları hazırla
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/RemoteControl.exe dist/RemoteControl.exe
+          # Taşınabilir sürüm: aynı program; dosya adında "Portable" geçince verileri exe yanındaki RemoteControlData klasöründe tutar.
+          Copy-Item target/release/RemoteControl.exe dist/RemoteControl-Portable.exe
+      - name: Kod imzalama (isteğe bağlı; CODESIGN_PFX ve CODESIGN_PASSWORD gizli değişkenleri tanımlıysa)
+        if: env.CODESIGN_PFX != ''
+        shell: pwsh
+        env:
+          CODESIGN_PASSWORD: ${{ secrets.CODESIGN_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:CODESIGN_PFX))
+          $st = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          & $st sign /f cert.pfx /p $env:CODESIGN_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/RemoteControl.exe dist/RemoteControl-Portable.exe
+          Remove-Item cert.pfx
+      - name: Kurulum paketi (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\RemoteControl.iss
+      - name: SHA-256 özetleri
+        shell: pwsh
+        run: Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Out-File dist\SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RemoteControl-Windows
+          path: dist/*
