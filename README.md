@@ -1,16 +1,52 @@
 # RemoteControl — Yerel ağ uzaktan masaüstü
 
-İnternet, bulut veya merkezi sunucu gerektirmeyen; aynı yerel ağdaki Windows 10/11 (64-bit) bilgisayarlar arasında
+İnternet, bulut veya merkezi sunucu gerektirmeyen; aynı yerel ağdaki Windows 10/11 (64-bit) ve (ayrı derleme ile) Windows 7 (32/64-bit) bilgisayarlar arasında
 ekran görüntüleme, fare/klavye kontrolü, pano ve dosya aktarımı sağlayan, Rust ile yazılmış uygulama.
 
 - Tek program: `RemoteControl.exe` hem **ana bilgisayar** (ekranı paylaşan) hem **görüntüleyici** (bağlanan) olarak çalışır.
 - Arayüz Türkçe; dil altyapısı İngilizce eklemeye hazırdır (`app/src/i18n.rs`).
 - Şifreleme: TLS 1.3 (rustls). Kimlik doğrulama: parola + sertifika parmak izine bağlı HMAC. Her bağlantı için ekranda onay.
 
+## İNDİR
+
+> Depo **özel (private)** olduğu için bağlantıları açmak üzere GitHub'a giriş yapmış olmanız gerekir.
+> Dosyalar GitHub Actions ile otomatik derlenir ve imzasızdır; Windows SmartScreen uyarısı çıkarsa **Ek bilgi → Yine de çalıştır**.
+> Hangisini seçeceğinizi bilmiyorsanız: bilgisayarınız **Windows 10/11 64 bit** ise "Taşınabilir" dosyayı, **Windows 7** ise bitliğine göre Win7 dosyasını indirin (Bilgisayar → Özellikler'de "Sistem türü").
+
+### Windows 10 / 11 (64 bit) — [sürüm sayfası](https://github.com/CelebiSam99/RemoteControl/releases/tag/son-surum)
+| Dosya | Açıklama | İndir |
+|---|---|---|
+| `RemoteControl-Portable.exe` | Kurulum gerektirmez; ayarlar exe yanındaki `RemoteControlData` klasöründe | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/son-surum/RemoteControl-Portable.exe) |
+| `RemoteControl-Setup.exe` | Kurulum paketi (yönetici izni istemez, kullanıcı başına kurulur) | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/son-surum/RemoteControl-Setup.exe) |
+| `RemoteControl.exe` | Aynı program; ayarlar `%APPDATA%\RemoteControl` içinde | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/son-surum/RemoteControl.exe) |
+| `SHA256SUMS.txt` | Dosya doğrulama özetleri | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/son-surum/SHA256SUMS.txt) |
+
+### Windows 7 SP1 (32 ve 64 bit) — [sürüm sayfası](https://github.com/CelebiSam99/RemoteControl/releases/tag/win7-surum)
+Windows 10 sürümünden **ayrı** bir derlemedir; aynı protokolü kullanır, yani Windows 10 ile Windows 7 bilgisayarlar birbirine bağlanabilir.
+| Dosya | Açıklama | İndir |
+|---|---|---|
+| `RemoteControl-Win7-x64-Portable.exe` | 64 bit Windows 7 | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/win7-surum/RemoteControl-Win7-x64-Portable.exe) |
+| `RemoteControl-Win7-x86-Portable.exe` | 32 bit Windows 7 | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/win7-surum/RemoteControl-Win7-x86-Portable.exe) |
+| `SHA256SUMS-Win7.txt` | Dosya doğrulama özetleri | [indir](https://github.com/CelebiSam99/RemoteControl/releases/download/win7-surum/SHA256SUMS-Win7.txt) |
+
+Windows 7 notları: ekran yakalama GDI ile yapılır (Windows 10'daki DXGI'den yavaş); OpenGL 2.0 destekli ekran kartı sürücüsü gerekir.
+**Windows 7 sürümü gerçek bir Windows 7'de henüz denenmedi** (yalnızca derlendi ve içe aktarılan sistem işlevleri denetlendi).
+Kaynak kodu `win7` dalındadır.
+
+## Ekran görüntüleri
+
+Görüntüler Linux'ta sanal ekranda, **geliştirme amaçlı sahte bir ana bilgisayara** bağlanılarak alınmıştır; uzak ekrandaki renkli zemin gerçek bir masaüstü değil, sahte kaynağın test görüntüsüdür. Arayüz Windows'ta aynı koddan çizilir.
+
+| | |
+|---|---|
+| ![Ana ekran](docs/ekran-goruntuleri/ana-ekran-ilk-acilis.png) **Ana ekran:** cihaz ID, yerel IP, ilk kurulum parolası, bağlantı formu (burada yanlış parola uyarısı) | ![Uzak oturum](docs/ekran-goruntuleri/uzak-oturum.png) **Uzak oturum:** araç çubuğu, kontrol durumu, kalite, monitör seçimi (test görüntüsü) |
+| ![Ayarlar](docs/ekran-goruntuleri/ayarlar.png) **Ayarlar:** onay, izinler, port, parola, IP kuralları | ![Dosya aktarımı](docs/ekran-goruntuleri/uzak-oturum-dosya-penceresi.png) **Dosya aktarımı** penceresi |
+| ![Bağlantı sonrası](docs/ekran-goruntuleri/ana-ekran.png) **Son bağlantılar** listesi | |
+
 ## DÜRÜST DURUM RAPORU (önce bunu okuyun)
 
-Bu kod **Linux sunucuda** geliştirildi; orada Windows EXE derlenemedi (Windows derleme hedefi indirilemedi) ve gerçek bir Windows
-bilgisayar yoktu. Bu yüzden:
+Kod **Linux sunucuda** geliştirildi (orada Windows EXE derlenemedi); EXE'ler GitHub Actions'ta Windows üzerinde derlenir.
+Geliştirme ortamında gerçek bir Windows bilgisayar yoktu. Durum:
 
 | Parça | Durum |
 |---|---|
@@ -20,8 +56,9 @@ bilgisayar yoktu. Bu yüzden:
 | Dosya/klasör aktarımı, paylaşımlı klasör, SHA-256 doğrulama, duraklat/iptal/devam, yol güvenliği | **Test edildi** |
 | LAN keşfi (UDP yayın) | **Test edildi** yalnızca loopback üzerinde; gerçek ağda denenmedi |
 | Arayüz (egui) | **Çalıştırıldı** (Linux, sanal ekran): bağlanma, uzak ekran çizimi, fare/klavye aktarımı, ayarlar, bilgi paneli, dosya penceresi, bağlantı kesme. Ekran görüntüleri `docs/ekran-goruntuleri/` |
-| **Windows ekran yakalama (DXGI)** ve **Windows giriş uygulama (SendInput)** | **YAZILDI, DERLENMEDİ, ÇALIŞTIRILMADI.** `core/src/platform_win.rs`. Kullanılan API imzaları bağımlılık kaynaklarından doğrulandı ama gerçek Windows'ta ilk derlemede küçük düzeltmeler gerekebilir |
-| EXE'ler (Portable, Setup) | **Üretilmedi.** GitHub Actions hattı (`.github/workflows/build.yml`) hazır; depoya yüklenince Windows'ta derler ve üretir |
+| **Windows ekran yakalama (DXGI)** ve **giriş uygulama (SendInput)** — Windows 10 | Windows'ta derlendi ve CI'daki Windows testleri geçti. Kullanıcı Windows 10'da çalıştığını bildirdi; `docs/TEST-SENARYOLARI.md` içindeki ayrıntılı senaryolar (çoklu monitör, dosya aktarımı vb.) henüz tamamlanmadı |
+| Windows 7 sürümü (32/64 bit, GDI ile yakalama) | Derlendi; **gerçek Windows 7'de denenmedi** |
+| EXE'ler (Portable, Setup, Win7) | GitHub Actions ile üretilir; indirme bağlantıları yukarıda |
 | "İki farklı Windows bilgisayarında test" ve "internet tamamen kapalıyken test" | **Yapılmadı** (imkân yok). `docs/TEST-SENARYOLARI.md` adım adım yazıldı |
 | Kod imzalama | Sertifika yok; CI'da sertifika gizli değişkeni verilirse imzalar |
 
