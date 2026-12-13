@@ -280,7 +280,7 @@ mod gdi {
                 y: r.top,
                 w: (r.right - r.left).max(0) as u32,
                 h: (r.bottom - r.top).max(0) as u32,
-                primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                primary: mi.monitorInfo.dwFlags & 1 != 0 /* MONITORINFOF_PRIMARY */,
             });
         }
         1
