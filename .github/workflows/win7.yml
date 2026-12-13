@@ -36,7 +36,7 @@ jobs:
           $t
           if (-not ($t | Select-String "${{ matrix.target }}")) { throw "Bu nightly sürümünde ${{ matrix.target }} hedefi yok" }
       - name: Derle (release, statik CRT, build-std)
-        run: cargo build --release -p rc-app --target ${{ matrix.target }} -Zbuild-std=std,panic_abort
+        run: cargo build --release -p rc-app --target ${{ matrix.target }} "-Zbuild-std=std,panic_abort"
       - name: Dosyayı hazırla
         shell: pwsh
         run: |
