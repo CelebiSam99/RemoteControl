@@ -59,13 +59,18 @@ jobs:
                       name = imp.name.decode() if imp.name else ""
                       if name in bad_funcs:
                           print(f"::warning::{f}: {n}!{name} Windows 7'de yok olabilir")
-              apis = [x for x in dlls if x.startswith("api-ms-win") or x == "bcryptprimitives.dll"]
+              for d in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+                  n = d.dll.decode().lower()
+                  if n in ("combase.dll","dwmapi.dll","uxtheme.dll","d3d11.dll","dxgi.dll","bcrypt.dll","iphlpapi.dll","imm32.dll","oleaut32.dll"):
+                      print(f"::notice::{n}: " + ", ".join(sorted(i.name.decode() for i in d.imports if i.name)))
+              apis = [x for x in dlls if x.startswith("api-ms-win") or x in ("bcryptprimitives.dll","combase.dll")]
               print(f"::notice::{f}: {len(dlls)} DLL: " + ", ".join(sorted(set(dlls))))
               if apis:
                   print(f"::warning::{f}: Windows 7'de olmayabilecek DLL'ler: " + ", ".join(sorted(set(apis))))
               else:
                   print(f"::notice::{f}: api-ms-win-* / bcryptprimitives içe aktarımı yok")
           '@ | Out-File chk.py -Encoding utf8
+          $env:PYTHONIOENCODING='utf-8'
           python chk.py
       - uses: actions/upload-artifact@v4
         with:
