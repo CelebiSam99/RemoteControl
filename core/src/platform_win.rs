@@ -256,9 +256,183 @@ impl Drop for WinInput {
     }
 }
 
+// ------------------------------------------------------------------ GDI yedeği (Windows 7)
+//
+// Windows 7'de DXGI Desktop Duplication yoktur. DXGI başlatılamazsa ekran GDI (BitBlt) ile yakalanır.
+// Bu yol daha yavaştır (CPU kullanır) ama Windows 7'de çalışır. Fare imleci yakalanmaz.
+mod gdi {
+    use super::*;
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::*;
+
+    unsafe extern "system" fn enum_cb(hm: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
+        let v = &mut *(lp as *mut Vec<MonitorInfo>);
+        let mut mi: MONITORINFOEXW = std::mem::zeroed();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hm, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO) != 0 {
+            let r = mi.monitorInfo.rcMonitor;
+            let len = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
+            v.push(MonitorInfo {
+                index: 0,
+                name: String::from_utf16_lossy(&mi.szDevice[..len]),
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(0) as u32,
+                h: (r.bottom - r.top).max(0) as u32,
+                primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
+        }
+        1
+    }
+
+    pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
+        let mut v: Vec<MonitorInfo> = Vec::new();
+        let ok = unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(enum_cb), &mut v as *mut Vec<MonitorInfo> as LPARAM) };
+        if ok == 0 || v.is_empty() {
+            return Err(anyhow!("Etkin monitör bulunamadı"));
+        }
+        // Ana monitör ilk sırada olsun; sıra numaraları yeniden verilir.
+        v.sort_by_key(|m| (!m.primary, m.x, m.y));
+        for (i, m) in v.iter_mut().enumerate() {
+            m.index = i as u32;
+        }
+        Ok(v)
+    }
+
+    pub struct GdiSource {
+        mons: Vec<MonitorInfo>,
+        cur: usize,
+        screen_dc: HDC,
+        mem_dc: HDC,
+        bmp: HBITMAP,
+        old: HGDIOBJ,
+        bits: *mut c_void,
+        w: i32,
+        h: i32,
+    }
+
+    impl GdiSource {
+        pub fn new() -> Result<Self> {
+            let mons = list_monitors()?;
+            let screen_dc = unsafe { GetDC(std::ptr::null_mut()) };
+            if screen_dc.is_null() {
+                return Err(anyhow!("Ekran bağlamı (DC) alınamadı"));
+            }
+            let mem_dc = unsafe { CreateCompatibleDC(screen_dc) };
+            if mem_dc.is_null() {
+                unsafe { ReleaseDC(std::ptr::null_mut(), screen_dc) };
+                return Err(anyhow!("Bellek bağlamı oluşturulamadı"));
+            }
+            let mut s = GdiSource { mons, cur: 0, screen_dc, mem_dc, bmp: std::ptr::null_mut(), old: std::ptr::null_mut(), bits: std::ptr::null_mut(), w: 0, h: 0 };
+            s.rebuild()?;
+            Ok(s)
+        }
+
+        fn free_bitmap(&mut self) {
+            unsafe {
+                if !self.old.is_null() {
+                    SelectObject(self.mem_dc, self.old);
+                    self.old = std::ptr::null_mut();
+                }
+                if !self.bmp.is_null() {
+                    DeleteObject(self.bmp as HGDIOBJ);
+                    self.bmp = std::ptr::null_mut();
+                }
+            }
+            self.bits = std::ptr::null_mut();
+        }
+
+        /// Seçili monitörün (güncel) boyutuna göre DIB oluşturur.
+        fn rebuild(&mut self) -> Result<()> {
+            self.free_bitmap();
+            let m = self.mons.get(self.cur).ok_or_else(|| anyhow!("monitör yok"))?;
+            let (w, h) = (m.w as i32, m.h as i32);
+            if w <= 0 || h <= 0 {
+                return Err(anyhow!("monitör boyutu geçersiz"));
+            }
+            let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h; // yukarıdan aşağı
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bmp = unsafe { CreateDIBSection(self.screen_dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0) };
+            if bmp.is_null() || bits.is_null() {
+                return Err(anyhow!("Yakalama belleği oluşturulamadı"));
+            }
+            self.old = unsafe { SelectObject(self.mem_dc, bmp as HGDIOBJ) };
+            self.bmp = bmp;
+            self.bits = bits;
+            self.w = w;
+            self.h = h;
+            Ok(())
+        }
+    }
+
+    impl Drop for GdiSource {
+        fn drop(&mut self) {
+            self.free_bitmap();
+            unsafe {
+                DeleteDC(self.mem_dc);
+                ReleaseDC(std::ptr::null_mut(), self.screen_dc);
+            }
+        }
+    }
+
+    impl ScreenSource for GdiSource {
+        fn monitors(&mut self) -> Result<Vec<MonitorInfo>> {
+            Ok(self.mons.clone())
+        }
+
+        fn select(&mut self, index: u32) -> Result<()> {
+            let i = self.mons.iter().position(|m| m.index == index).ok_or_else(|| anyhow!("monitör yok"))?;
+            self.cur = i;
+            self.rebuild()
+        }
+
+        fn grab(&mut self) -> Result<Option<RawFrame>> {
+            // Çözünürlük/konum değiştiyse güncelle.
+            if let Ok(now) = list_monitors() {
+                if let Some(n) = now.iter().find(|m| m.name == self.mons[self.cur].name).cloned() {
+                    if n.w != self.mons[self.cur].w || n.h != self.mons[self.cur].h || n.x != self.mons[self.cur].x || n.y != self.mons[self.cur].y {
+                        let name = n.name.clone();
+                        self.mons = now;
+                        self.cur = self.mons.iter().position(|m| m.name == name).unwrap_or(0);
+                        self.rebuild()?;
+                    }
+                }
+            }
+            let m = &self.mons[self.cur];
+            let ok = unsafe { BitBlt(self.mem_dc, 0, 0, self.w, self.h, self.screen_dc, m.x, m.y, SRCCOPY | CAPTUREBLT) };
+            if ok == 0 {
+                // Kilit ekranı / UAC gibi durumlarda başarısız olabilir; sonraki denemede yeniden dene.
+                std::thread::sleep(Duration::from_millis(100));
+                return Ok(None);
+            }
+            let n = (self.w as usize) * (self.h as usize) * 4;
+            let mut bgra = vec![0u8; n];
+            unsafe { std::ptr::copy_nonoverlapping(self.bits as *const u8, bgra.as_mut_ptr(), n) };
+            for px in bgra.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+            Ok(Some(RawFrame { width: self.w as u32, height: self.h as u32, bgra }))
+        }
+    }
+}
+
 pub fn platform() -> Platform {
     Platform {
-        screen: Arc::new(|| Ok(Box::new(DxgiSource::new()?) as Box<dyn ScreenSource>)),
+        screen: Arc::new(|| match DxgiSource::new() {
+            Ok(d) => Ok(Box::new(d) as Box<dyn ScreenSource>),
+            // Windows 7 (DXGI Desktop Duplication yok) ve DXGI'nin başlamadığı diğer durumlar için GDI yedeği.
+            Err(e) => match gdi::GdiSource::new() {
+                Ok(g) => Ok(Box::new(g) as Box<dyn ScreenSource>),
+                Err(e2) => Err(anyhow!("Ekran yakalama başlatılamadı (DXGI: {e}; GDI: {e2})")),
+            },
+        }),
         input: Arc::new(|| Ok(Box::new(WinInput::default()) as Box<dyn InputInjector>)),
         clipboard: system_clipboard_factory(),
     }

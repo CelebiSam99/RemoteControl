@@ -1,0 +1,91 @@
+name: Windows 7 derlemesi
+
+# Windows 7 (32 ve 64 bit) için AYRI derleme. Windows 10 sürümüne (build.yml, "son-surum") dokunmaz.
+# Rust'ın Windows 7 hedefleri (tier 3) nightly + build-std gerektirir.
+on:
+  push:
+    branches: [win7]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-win7-windows-msvc
+            label: x64
+          - target: i686-win7-windows-msvc
+            label: x86
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Hedef var mı?
+        shell: pwsh
+        run: |
+          rustc -vV
+          $t = rustc --print target-list | Select-String "win7"
+          $t
+          if (-not ($t | Select-String "${{ matrix.target }}")) { throw "Bu nightly sürümünde ${{ matrix.target }} hedefi yok" }
+      - name: Derle (release, statik CRT, build-std)
+        run: cargo build --release -p rc-app --target ${{ matrix.target }} -Zbuild-std=std,panic_abort
+      - name: Dosyayı hazırla
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/RemoteControl.exe "dist/RemoteControl-Win7-${{ matrix.label }}-Portable.exe"
+      - name: İçe aktarılan Windows işlevlerini denetle (Windows 7'de olmayanlar uyarı verir)
+        shell: pwsh
+        run: |
+          pip install pefile
+          @'
+          import pefile, sys, glob
+          bad_funcs = {"WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetSystemTimePreciseAsFileTime","SetThreadDescription","ProcessPrng","GetDpiForWindow","GetDpiForSystem","SetProcessDpiAwarenessContext","GetDpiForMonitor","SetProcessDpiAwareness","GetSystemMetricsForDpi","AdjustWindowRectExForDpi","EnableNonClientDpiScaling","GetCurrentPackageFamilyName","GetProcessMitigationPolicy","SetProcessMitigationPolicy"}
+          for f in glob.glob("dist/*.exe"):
+              pe = pefile.PE(f)
+              dlls = []
+              for d in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+                  n = d.dll.decode().lower()
+                  dlls.append(n)
+                  for imp in d.imports:
+                      name = imp.name.decode() if imp.name else ""
+                      if name in bad_funcs:
+                          print(f"::warning::{f}: {n}!{name} Windows 7'de yok olabilir")
+              apis = [x for x in dlls if x.startswith("api-ms-win") or x == "bcryptprimitives.dll"]
+              print(f"::notice::{f}: {len(dlls)} DLL: " + ", ".join(sorted(set(dlls))))
+              if apis:
+                  print(f"::warning::{f}: Windows 7'de olmayabilecek DLL'ler: " + ", ".join(sorted(set(apis))))
+              else:
+                  print(f"::notice::{f}: api-ms-win-* / bcryptprimitives içe aktarımı yok")
+          '@ | Out-File chk.py -Encoding utf8
+          python chk.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win7-${{ matrix.label }}
+          path: dist/*.exe
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: SHA-256 ve sürüm sayfası
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum *.exe > SHA256SUMS-Win7.txt && cd ..
+          gh release view win7-surum -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create win7-surum -R "$GITHUB_REPOSITORY" --title "Windows 7 sürümü (32 ve 64 bit)" --target "$GITHUB_SHA" \
+              --notes "Windows 7 SP1 için ayrı derleme. Windows 10 sürümü 'son-surum' sayfasındadır ve bu derlemeden etkilenmez. Dosyalar imzasızdır."
+          gh release upload win7-surum dist/* -R "$GITHUB_REPOSITORY" --clobber
