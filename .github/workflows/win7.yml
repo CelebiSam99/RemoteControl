@@ -50,6 +50,21 @@ jobs:
           import pefile, sys, glob
           bad_funcs = {"WaitOnAddress","WakeByAddressSingle","WakeByAddressAll","GetSystemTimePreciseAsFileTime","SetThreadDescription","ProcessPrng","GetDpiForWindow","GetDpiForSystem","SetProcessDpiAwarenessContext","GetDpiForMonitor","SetProcessDpiAwareness","GetSystemMetricsForDpi","AdjustWindowRectExForDpi","EnableNonClientDpiScaling","GetCurrentPackageFamilyName","GetProcessMitigationPolicy","SetProcessMitigationPolicy"}
           for f in glob.glob("dist/*.exe"):
+              # Windows 7'de combase.dll yok; CoTaskMemFree orada ole32.dll icinde. Yalnizca bu tek islev varsa DLL adi yerinde degistirilir.
+              pe0 = pefile.PE(f)
+              cb = [d for d in getattr(pe0, "DIRECTORY_ENTRY_IMPORT", []) if d.dll.decode().lower() == "combase.dll"]
+              names = sorted({i.name.decode() for d in cb for i in d.imports if i.name})
+              ords = [i for d in cb for i in d.imports if not i.name]
+              pe0.close()
+              if cb:
+                  if names != ["CoTaskMemFree"] or ords:
+                      print(f"::error::{f}: combase.dll beklenmeyen islevler iceriyor: {names}")
+                      sys.exit(1)
+                  data = open(f, "rb").read()
+                  assert data.count(b"combase.dll\x00") >= 1
+                  data = data.replace(b"combase.dll\x00", b"ole32.dll\x00\x00\x00")
+                  open(f, "wb").write(data)
+                  print(f"::notice::{f}: combase.dll -> ole32.dll olarak duzeltildi (CoTaskMemFree)")
               pe = pefile.PE(f)
               dlls = []
               for d in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
